@@ -198,7 +198,8 @@ function logRow(type, d) {
 function recipientsText() { return RECIPIENTS.length + " recipient" + (RECIPIENTS.length === 1 ? "" : "s"); }
 
 // Visiting the URL in a browser just confirms it's running.
-function doGet() { return json({ ok: true, status: "Broken equipment email sender is running" }); }
+const SCRIPT_VERSION = "3 (OCR + city/state)";
+function doGet() { return json({ ok: true, status: "Broken equipment email sender is running", version: SCRIPT_VERSION }); }
 
 // Run this once from the editor after pasting: grants Drive + email permissions,
 // creates the two folders, and sends a test email.

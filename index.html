@@ -367,10 +367,14 @@
       $("ocrStatus").textContent = `✓ Found item number ${id}`;
       if (document.querySelector("#screen-id.active") && (!$("itemId").value || $("itemId").dataset.auto === "1")) fillId(id);
     };
-    await Promise.all([
-      cloudOcr(file, tapPoint, job).then(found, () => {}),
-      localOcr(file, tapPoint, job).then(found, () => {}),
-    ]);
+    // Google's reading is more reliable, so an on-phone result waits for it (up to 20 s)
+    // and is only used if Google finds nothing.
+    let localId = "", cloudDone = false;
+    const cloud = cloudOcr(file, tapPoint, job).catch(() => "").then(id => { cloudDone = true; found(id); });
+    const local = localOcr(file, tapPoint, job).catch(() => "").then(id => { localId = id; });
+    const timeout = new Promise(r => setTimeout(r, 20000));
+    await Promise.race([Promise.all([cloud, local]), local.then(() => Promise.race([cloud, timeout]))]);
+    if (!state.ocrDone && localId) found(localId);
     if (job !== state.ocrJob || state.ocrDone) return;
     $("ocrStatus").textContent = tapPoint
       ? "Still couldn't read it. Try tapping right on the number, retake the photo closer, or type it on the next page."
