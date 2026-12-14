@@ -97,9 +97,10 @@
     <div class="card">
       <span class="badge mode-badge"></span>
       <h2>2. Take a photo</h2>
-      <p class="hint" id="photoHint">Photograph the item. Make sure the <b>ID tag</b> is visible and readable.</p>
+      <p class="hint" id="photoHint">Photograph the item. Get close so the <b>ID tag</b> is sharp and easy to read.</p>
       <div class="photo-box" id="photoBox">No photo yet</div>
       <div class="status" id="ocrStatus"></div>
+      <div class="status" id="gpsStatus"></div>
       <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
       <div class="row">
         <button class="primary big" id="takePhoto">📷 Take photo</button>
@@ -191,12 +192,13 @@
 <script src="jspdf.umd.min.js"></script>
 <script src="pdf-lib.min.js"></script>
 <script src="ocr/tesseract.min.js"></script>
+<script src="exifr.lite.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const CFG = window.APP_CONFIG || {};
   const state = { mode:"broken", photoDataUrl:null, photoW:0, photoH:0, audioBlob:null, audioType:"",
-                  ocrId:"", ocrJob:0, original:null };
+                  ocrId:"", ocrJob:0, original:null, gps:null, gpsJob:0, address:"" };
   const isRepair = () => state.mode === "repair";
 
   // ---------- navigation ----------
@@ -215,8 +217,8 @@
     document.querySelector("header h1").textContent = r ? "Repair Log" : "Broken Item Log";
     document.querySelectorAll(".mode-badge").forEach(b => { b.textContent = r ? "REPAIR" : "BROKEN ITEM"; b.classList.toggle("repair", r); });
     $("photoHint").innerHTML = r
-      ? "Photograph the repaired item. Make sure the <b>ID tag</b> is visible and readable."
-      : "Photograph the broken item. Make sure the <b>ID tag</b> is visible and readable.";
+      ? "Photograph the repaired item. Get close so the <b>ID tag</b> is sharp and easy to read."
+      : "Photograph the broken item. Get close so the <b>ID tag</b> is sharp and easy to read.";
     $("describeTitle").textContent = r ? "4. Describe the repair" : "4. Describe the problem";
     $("describeHint").textContent = r
       ? "Tap the button and say what you repaired and how. Tap again when you're done."
@@ -238,7 +240,9 @@
       $("photoBox").innerHTML = `<img src="${dataUrl}" alt="Item photo">`;
       $("takePhoto").textContent = "📷 Retake photo";
       $("photoNext").disabled = false;
+      state.photoFile = file;
       readItemNumber(file);
+      readLocation(file);
     } catch (err) {
       alert("Couldn't read that photo. Please try again.");
     }
@@ -246,9 +250,20 @@
   };
 
   // Item numbers look like digits-dash-digits, e.g. 24-10.
-  function findItemNumber(text) {
-    const m = String(text).replace(/[–—]/g, "-").match(/(?<![\d-])(\d{1,6})\s?-\s?(\d{1,6})(?![\d-])/);
-    return m ? `${m[1]}-${m[2]}` : "";
+  // OCR often misreads digits as look-alike letters (O for 0, l for 1...), so fix those first.
+  const LOOKALIKE = { O:"0", o:"0", Q:"0", D:"0", I:"1", l:"1", i:"1", "|":"1", "!":"1", Z:"2", z:"2", S:"5", s:"5", B:"8", G:"6", b:"6", T:"7", g:"9", q:"9" };
+  function findItemNumbers(text) {
+    const out = [];
+    const t = String(text).replace(/[–—−~_=]/g, "-");
+    const re = /(^|[^A-Za-z0-9])([0-9OoQDIli|!ZzSsBGbTgq]{1,6})\s?-\s?([0-9OoQDIli|!ZzSsBGbTgq]{1,6})(?=$|[^A-Za-z0-9])/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const fix = x => x.replace(/./g, c => LOOKALIKE[c] || c);
+      const a = fix(m[2]), b = fix(m[3]);
+      // need at least one real digit on each side so random words don't match
+      if (/\d/.test(m[2]) && /\d/.test(m[3]) && /^\d+$/.test(a) && /^\d+$/.test(b)) out.push(`${a}-${b}`);
+    }
+    return out;
   }
 
   let ocrWorker = null;
@@ -262,31 +277,156 @@
     return ocrWorker;
   }
 
-  async function readItemNumber(file) {
+  // Grayscale + contrast stretch (and optional rotation) to help OCR on real-world photos.
+  function prepForOcr(img, maxSide, rotate, enhance) {
+    let w = img.naturalWidth, h = img.naturalHeight;
+    const sc = Math.min(1, maxSide / Math.max(w, h));
+    w = Math.round(w * sc); h = Math.round(h * sc);
+    const c = document.createElement("canvas");
+    const rad = rotate * Math.PI / 180, cs = Math.abs(Math.cos(rad)), sn = Math.abs(Math.sin(rad));
+    c.width = Math.round(w * cs + h * sn); c.height = Math.round(w * sn + h * cs);
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.translate(c.width / 2, c.height / 2); g.rotate(rotate * Math.PI / 180);
+    g.drawImage(img, -w / 2, -h / 2, w, h);
+    if (!enhance) return c;
+    const d = g.getImageData(0, 0, c.width, c.height), px = d.data;
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < px.length; i += 4) { const y = (px[i] * 299 + px[i+1] * 587 + px[i+2] * 114) / 1000 | 0; px[i] = y; hist[y]++; }
+    const n = px.length / 4; let lo = 0, hi = 255, acc = 0;
+    while (lo < 255 && (acc += hist[lo]) < n * 0.01) lo++;
+    acc = 0; while (hi > 0 && (acc += hist[hi]) < n * 0.01) hi--;
+    const span = Math.max(1, hi - lo);
+    for (let i = 0; i < px.length; i += 4) { const v = Math.max(0, Math.min(255, (px[i] - lo) * 255 / span)); px[i] = px[i+1] = px[i+2] = v; }
+    g.setTransform(1,0,0,1,0,0); g.putImageData(d, 0, 0);
+    return c;
+  }
+  function loadImg(file) {
+    return new Promise((res, rej) => { const u = URL.createObjectURL(file); const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; });
+  }
+
+  // Tap-to-read: the employee taps the tag in the photo and we read just that area, enlarged.
+  $("photoBox").addEventListener("click", async ev => {
+    const im = $("photoBox").querySelector("img");
+    if (!im || !state.photoFile) return;
+    const r = im.getBoundingClientRect();
+    // the image is letterboxed inside the box (object-fit: contain)
+    const sc = Math.min(r.width / state.photoW, r.height / state.photoH);
+    const dw = state.photoW * sc, dh = state.photoH * sc;
+    const x = (ev.clientX - r.left - (r.width - dw) / 2) / dw, y = (ev.clientY - r.top - (r.height - dh) / 2) / dh;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    readItemNumber(state.photoFile, { x, y });
+  });
+
+  function cropAround(img, pt) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const cw = Math.round(W * 0.4), ch = Math.round(H * 0.25);
+    const sx = Math.max(0, Math.min(W - cw, Math.round(pt.x * W - cw / 2)));
+    const sy = Math.max(0, Math.min(H - ch, Math.round(pt.y * H - ch / 2)));
+    const scale = Math.max(1, 1600 / cw);
+    const c = document.createElement("canvas");
+    c.width = Math.round(cw * scale); c.height = Math.round(ch * scale);
+    c.getContext("2d").drawImage(img, sx, sy, cw, ch, 0, 0, c.width, c.height);
+    const out = new Image(); out.src = c.toDataURL("image/png");
+    return out.decode().then(() => out);
+  }
+
+  async function readItemNumber(file, tapPoint) {
     const job = ++state.ocrJob;
     state.ocrId = "";
     $("ocrStatus").className = "status";
-    $("ocrStatus").textContent = "Looking for the item number…";
+    $("ocrStatus").textContent = tapPoint ? "🔎 Reading the tag you tapped…" : "🔎 Looking for the item number…";
     try {
       if (!window.Tesseract) throw new Error("OCR not loaded");
       const worker = await getOcrWorker();
-      // Full-resolution photo reads small tags better.
-      const big = await shrinkImage(file, 2400, 0.9);
-      const { data } = await worker.recognize(big.dataUrl);
+      let img = await loadImg(file);
+      if (tapPoint) img = await cropAround(img, tapPoint);
+      // Several tries, stopping at the first hit: different layouts and sizes, a
+      // high-contrast version, then sideways in case the tag was shot rotated.
+      const passes = tapPoint ? [
+        { rot: 0,   psm: "11", size: 2400 },
+        { rot: 0,   psm: "6",  size: 2400 },
+        { rot: 10,  psm: "11", size: 2400 },
+        { rot: -10, psm: "11", size: 2400 },
+        { rot: 0,   psm: "6",  size: 2400, enhance: true },
+        { rot: 20,  psm: "11", size: 2400 },
+        { rot: -20, psm: "11", size: 2400 },
+      ] : [
+        { rot: 0,   psm: "11", size: 2400 },
+        { rot: 0,   psm: "6",  size: 2400 },
+        { rot: 0,   psm: "6",  size: 2400, enhance: true },
+        { rot: 0,   psm: "11", size: 1600 },
+        { rot: 10,  psm: "11", size: 2400 },
+        { rot: -10, psm: "11", size: 2400 },
+        { rot: 90,  psm: "11", size: 2000 },
+        { rot: 270, psm: "11", size: 2000 },
+      ];
+      let id = "";
+      for (const p of passes) {
+        if (job !== state.ocrJob) return;
+        await worker.setParameters({ tessedit_pageseg_mode: p.psm });
+        const { data } = await worker.recognize(prepForOcr(img, p.size, p.rot, p.enhance));
+        const found = findItemNumbers(data.text);
+        if (found.length) { id = found[0]; break; }
+      }
       if (job !== state.ocrJob) return;
-      const id = findItemNumber(data.text);
       state.ocrId = id;
       if (id) {
         $("ocrStatus").className = "status ok";
-        $("ocrStatus").textContent = `Found item number ${id}`;
+        $("ocrStatus").textContent = `✓ Found item number ${id}`;
         if (document.querySelector("#screen-id.active") && !$("itemId").value) fillId(id);
       } else {
-        $("ocrStatus").textContent = "Couldn't read an item number. You can type it on the next page.";
+        $("ocrStatus").textContent = tapPoint
+          ? "Still couldn't read it. Try tapping right on the number, retake the photo closer, or type it on the next page."
+          : "Couldn't find the item number. 👆 Tap the ID tag in the photo to read it, or type it on the next page.";
       }
     } catch (err) {
       if (job === state.ocrJob) $("ocrStatus").textContent = "You can type the item number on the next page.";
     }
   }
+
+  // ---------- location: photo GPS first, then the phone's GPS ----------
+  function phonePosition() {
+    return new Promise(res => {
+      if (!navigator.geolocation) return res(null);
+      navigator.geolocation.getCurrentPosition(
+        p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }),
+        () => res(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    });
+  }
+  async function readLocation(file) {
+    const job = ++state.gpsJob;
+    state.gps = null; state.address = "";
+    $("gpsStatus").className = "status";
+    $("gpsStatus").textContent = "📍 Getting location…";
+    let gps = null;
+    try {
+      const g = window.exifr && await exifr.gps(file);
+      if (g && isFinite(g.latitude) && isFinite(g.longitude)) gps = { lat: g.latitude, lng: g.longitude, source: "photo" };
+    } catch (e) {}
+    if (!gps) { const p = await phonePosition(); if (p) gps = Object.assign(p, { source: "phone" }); }
+    if (job !== state.gpsJob) return;
+    if (!gps) {
+      $("gpsStatus").textContent = "No GPS location available. Turn on Location for your browser, or type the location on the next page.";
+      return;
+    }
+    state.gps = gps;
+    const coords = `${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)}`;
+    $("gpsStatus").className = "status ok";
+    $("gpsStatus").textContent = `📍 Location from ${gps.source === "photo" ? "the photo" : "your phone's GPS"}: ${coords}`;
+    let label = coords;
+    if (scriptReady()) {
+      try {
+        const out = await callScript({ action: "geocode", lat: gps.lat, lng: gps.lng });
+        if (out.address) { state.address = out.address; label = out.address; }
+      } catch (e) {}
+    }
+    if (job !== state.gpsJob) return;
+    $("gpsStatus").textContent = `📍 Location from ${gps.source === "photo" ? "the photo" : "your phone's GPS"}: ${label}`;
+    if (!$("location").value || $("location").dataset.auto === "1") { $("location").value = label; $("location").dataset.auto = "1"; }
+  }
+  $("location").oninput = () => { $("location").dataset.auto = ""; };
+
   function fillId(id) {
     $("itemId").value = id;
     $("idStatus").className = "status ok";
@@ -512,6 +652,7 @@
     field(repair ? "Repaired by" : "Reported by", r.reporter);
     field(repair ? "Repaired on" : "Date / time", r.whenText);
     field("Location", r.location || "Not given");
+    if (state.gps) field("GPS", `${state.gps.lat.toFixed(6)}, ${state.gps.lng.toFixed(6)} (from ${state.gps.source === "photo" ? "photo" : "phone"})`);
     y += 6;
 
     const maxW = W - 2*M, maxH = Math.min(H - y - M, 360);
@@ -594,6 +735,7 @@
         pdfBase64: bytesToB64(await finalPdfBytes(r)),
       };
       if (isRepair()) payload.originalFileId = state.original.fileId;
+      if (state.gps) { payload.lat = state.gps.lat; payload.lng = state.gps.lng; payload.gpsSource = state.gps.source; }
       if (state.audioBlob && state.audioBlob.size) {
         payload.audioBase64 = await blobToBase64(state.audioBlob);
         payload.audioType = state.audioType;

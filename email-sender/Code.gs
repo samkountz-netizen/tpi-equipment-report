@@ -39,6 +39,7 @@ function doPost(e) {
   try {
     const d = JSON.parse(e.postData.contents);
     if (d.key !== APP_KEY) return json({ ok: false, error: "Not authorised" });
+    if (d.action === "geocode") return json(geocode(d.lat, d.lng));
     if (!d.itemId) return json({ ok: false, error: "Missing item number" });
     const action = d.action || "broken";
     if (action === "lookup") return json(lookup(d.itemId));
@@ -102,6 +103,15 @@ function logRepair(d) {
   return { ok: true, sentTo: EMAIL_REPAIRS ? recipientsText() : "" };
 }
 
+// ---------- GPS -> street address ----------
+function geocode(lat, lng) {
+  lat = Number(lat); lng = Number(lng);
+  if (!isFinite(lat) || !isFinite(lng)) return { ok: false, error: "Bad coordinates" };
+  const r = Maps.newGeocoder().reverseGeocode(lat, lng);
+  const first = r && r.results && r.results[0];
+  return { ok: true, address: first ? first.formatted_address : "" };
+}
+
 // ---------- helpers ----------
 function send(o) {
   const d = o.d;
@@ -115,7 +125,9 @@ function send(o) {
     "<h2 style='margin:0 0 8px'>" + esc(o.heading) + "</h2>" +
     "<p><b>" + o.byLabel + ":</b> " + esc(d.reporter) + "<br>" +
     "<b>When:</b> " + esc(d.when) + "<br>" +
-    "<b>Location:</b> " + esc(d.location || "Not given") + "</p>" +
+    "<b>Location:</b> " + esc(d.location || "Not given") +
+    (isFinite(Number(d.lat)) && d.lat !== undefined && d.lat !== null ?
+      " (<a href='https://www.google.com/maps?q=" + Number(d.lat) + "," + Number(d.lng) + "'>map</a>)" : "") + "</p>" +
     "<p><b>" + o.descLabel + ":</b><br>" + esc(d.description).replace(/\n/g, "<br>") + "</p>" +
     "<p style='color:#666'>The full report with photos is attached as a PDF.</p>";
   MailApp.sendEmail({
@@ -155,7 +167,7 @@ function folder(name) {
 function logRow(type, d) {
   if (!LOG_SHEET_ID) return;
   SpreadsheetApp.openById(LOG_SHEET_ID).getSheets()[0]
-    .appendRow([new Date(), type, d.itemId, d.reporter, d.location, d.description]);
+    .appendRow([new Date(), type, d.itemId, d.reporter, d.location, d.lat || "", d.lng || "", d.description]);
 }
 
 function recipientsText() { return RECIPIENTS.length + " recipient" + (RECIPIENTS.length === 1 ? "" : "s"); }
