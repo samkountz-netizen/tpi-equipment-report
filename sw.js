@@ -1,6 +1,6 @@
 // Caches the app so it opens instantly and loads even with poor signal.
 // Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = "v4";
+const VERSION = "v5";
 const FILES = ["./", "./index.html", "./config.js", "./jspdf.umd.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
