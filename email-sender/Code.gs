@@ -40,6 +40,7 @@ function doPost(e) {
     const d = JSON.parse(e.postData.contents);
     if (d.key !== APP_KEY) return json({ ok: false, error: "Not authorised" });
     if (d.action === "geocode") return json(geocode(d.lat, d.lng));
+    if (d.action === "ocr") return json(ocr(d));
     if (!d.itemId) return json({ ok: false, error: "Missing item number" });
     const action = d.action || "broken";
     if (action === "lookup") return json(lookup(d.itemId));
@@ -108,8 +109,32 @@ function geocode(lat, lng) {
   lat = Number(lat); lng = Number(lng);
   if (!isFinite(lat) || !isFinite(lng)) return { ok: false, error: "Bad coordinates" };
   const r = Maps.newGeocoder().reverseGeocode(lat, lng);
-  const first = r && r.results && r.results[0];
-  return { ok: true, address: first ? first.formatted_address : "" };
+  // City and state only, e.g. "Blue Ball, PA"
+  let city = "", state = "";
+  ((r && r.results) || []).forEach(res => (res.address_components || []).forEach(c => {
+    if (!city && (c.types.indexOf("locality") >= 0 || c.types.indexOf("postal_town") >= 0)) city = c.long_name;
+    if (!city && c.types.indexOf("sublocality") >= 0) city = c.long_name;
+    if (!state && c.types.indexOf("administrative_area_level_1") >= 0) state = c.short_name;
+  }));
+  return { ok: true, address: [city, state].filter(String).join(", ") };
+}
+
+// ---------- reading the item number from a photo (Google's OCR via Drive) ----------
+// Needs the Drive API advanced service: in the editor, Services (+) > Drive API > Add.
+function ocr(d) {
+  if (!d.imageBase64) return { ok: false, error: "Missing image" };
+  const blob = Utilities.newBlob(Utilities.base64Decode(d.imageBase64), "image/jpeg", "item-number-scan.jpg");
+  let id;
+  if (Drive.Files.insert) {            // Drive API v2
+    id = Drive.Files.insert({ title: "item-number-scan" }, blob, { ocr: true, ocrLanguage: "en" }).id;
+  } else {                             // Drive API v3
+    id = Drive.Files.create({ name: "item-number-scan", mimeType: "application/vnd.google-apps.document" }, blob, { ocrLanguage: "en" }).id;
+  }
+  try {
+    return { ok: true, text: DocumentApp.openById(id).getBody().getText() };
+  } finally {
+    DriveApp.getFileById(id).setTrashed(true);
+  }
 }
 
 // ---------- helpers ----------

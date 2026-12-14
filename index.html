@@ -251,11 +251,11 @@
 
   // Item numbers look like digits-dash-digits, e.g. 24-10.
   // OCR often misreads digits as look-alike letters (O for 0, l for 1...), so fix those first.
-  const LOOKALIKE = { O:"0", o:"0", Q:"0", D:"0", I:"1", l:"1", i:"1", "|":"1", "!":"1", Z:"2", z:"2", S:"5", s:"5", B:"8", G:"6", b:"6", T:"7", g:"9", q:"9" };
+  const LOOKALIKE = { "Ø":"0", "ø":"0", "θ":"0", "Θ":"0", O:"0", o:"0", Q:"0", D:"0", I:"1", l:"1", i:"1", "|":"1", "!":"1", Z:"2", z:"2", S:"5", s:"5", B:"8", G:"6", b:"6", T:"7", g:"9", q:"9" };
   function findItemNumbers(text) {
     const out = [];
     const t = String(text).replace(/[–—−~_=]/g, "-");
-    const re = /(^|[^A-Za-z0-9])([0-9OoQDIli|!ZzSsBGbTgq]{1,6})\s?-\s?([0-9OoQDIli|!ZzSsBGbTgq]{1,6})(?=$|[^A-Za-z0-9])/g;
+    const re = /(^|[^A-Za-z0-9])([0-9ØøθΘOoQDIli|!ZzSsBGbTgq]{1,6})\s*-\s*([0-9ØøθΘOoQDIli|!ZzSsBGbTgq]{1,6})(?=$|[^A-Za-z0-9])/g;
     let m;
     while ((m = re.exec(t))) {
       const fix = x => x.replace(/./g, c => LOOKALIKE[c] || c);
@@ -320,10 +320,10 @@
 
   function cropAround(img, pt) {
     const W = img.naturalWidth, H = img.naturalHeight;
-    const cw = Math.round(W * 0.4), ch = Math.round(H * 0.25);
+    const cw = Math.round(W * 0.3), ch = Math.round(H * 0.2);
     const sx = Math.max(0, Math.min(W - cw, Math.round(pt.x * W - cw / 2)));
     const sy = Math.max(0, Math.min(H - ch, Math.round(pt.y * H - ch / 2)));
-    const scale = Math.max(1, 1600 / cw);
+    const scale = Math.max(1, 2000 / cw);
     const c = document.createElement("canvas");
     c.width = Math.round(cw * scale); c.height = Math.round(ch * scale);
     c.getContext("2d").drawImage(img, sx, sy, cw, ch, 0, 0, c.width, c.height);
@@ -331,57 +331,123 @@
     return out.decode().then(() => out);
   }
 
+  // Draw the photo rotated (any angle) onto a canvas no bigger than maxSide.
+  function rotated(img, maxSide, rotate) { return prepForOcr(img, maxSide, rotate, false); }
+
+  // Words that look like numbers (e.g. the serial printed next to the ID) tell us where the
+  // label is. Zoom in around them and read again, since small text is easy to miss.
+  function numberishWords(words) {
+    return (words || [])
+      .filter(w => (w.text.replace(/./g, c => LOOKALIKE[c] || c).match(/\d/g) || []).length >= 2)
+      .sort((a, b) => (b.bbox.y1 - b.bbox.y0) - (a.bbox.y1 - a.bbox.y0))
+      .slice(0, 3);
+  }
+  function zoomCrop(src, bbox, srcScale) {
+    const h = (bbox.y1 - bbox.y0) / srcScale, w = (bbox.x1 - bbox.x0) / srcScale;
+    const x0 = Math.max(0, bbox.x0 / srcScale - w * 0.8), x1 = Math.min(src.width, bbox.x1 / srcScale + w * 0.8);
+    const y0 = Math.max(0, bbox.y0 / srcScale - h * 5), y1 = Math.min(src.height, bbox.y1 / srcScale + h * 5);
+    const sc = Math.min(4, Math.max(1, 70 / h), 2600 / Math.max(x1 - x0, y1 - y0));
+    const c = document.createElement("canvas");
+    c.width = Math.round((x1 - x0) * sc); c.height = Math.round((y1 - y0) * sc);
+    c.getContext("2d").drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  // Two readers run side by side and the first to find a number wins:
+  // Google's text recognition (through the script) and Tesseract on the phone.
   async function readItemNumber(file, tapPoint) {
     const job = ++state.ocrJob;
-    state.ocrId = "";
+    state.ocrId = ""; state.ocrDone = false;
     $("ocrStatus").className = "status";
     $("ocrStatus").textContent = tapPoint ? "🔎 Reading the tag you tapped…" : "🔎 Looking for the item number…";
-    try {
+    const found = id => {
+      if (!id || job !== state.ocrJob || state.ocrDone) return;
+      state.ocrDone = true; state.ocrId = id;
+      $("ocrStatus").className = "status ok";
+      $("ocrStatus").textContent = `✓ Found item number ${id}`;
+      if (document.querySelector("#screen-id.active") && (!$("itemId").value || $("itemId").dataset.auto === "1")) fillId(id);
+    };
+    await Promise.all([
+      cloudOcr(file, tapPoint, job).then(found, () => {}),
+      localOcr(file, tapPoint, job).then(found, () => {}),
+    ]);
+    if (job !== state.ocrJob || state.ocrDone) return;
+    $("ocrStatus").textContent = tapPoint
+      ? "Still couldn't read it. Try tapping right on the number, retake the photo closer, or type it on the next page."
+      : "Couldn't find the item number. 👆 Tap the ID tag in the photo to read it, or type it on the next page.";
+  }
+
+  // Google OCR via the script: upright first, then upside down.
+  async function cloudOcr(file, tapPoint, job) {
+    if (!scriptReady()) return "";
+    let img = await loadImg(file);
+    if (tapPoint) img = await cropAround(img, tapPoint);
+    for (const rot of [0, 180]) {
+      if (job !== state.ocrJob || state.ocrDone) return "";
+      const c = rotated(img, 1800, rot);
+      const out = await callScript({ action: "ocr", imageBase64: c.toDataURL("image/jpeg", 0.85).split(",")[1] });
+      if (!out.ok) return "";
+      const f = findItemNumbers(out.text || "");
+      if (f.length) return f[0];
+    }
+    return "";
+  }
+
+  async function localOcr(file, tapPoint, job) {
+    {
       if (!window.Tesseract) throw new Error("OCR not loaded");
       const worker = await getOcrWorker();
       let img = await loadImg(file);
       if (tapPoint) img = await cropAround(img, tapPoint);
-      // Several tries, stopping at the first hit: different layouts and sizes, a
-      // high-contrast version, then sideways in case the tag was shot rotated.
+      const stale = () => job !== state.ocrJob || state.ocrDone;
+      const read = async (canvas, psm) => {
+        await worker.setParameters({ tessedit_pageseg_mode: psm });
+        const { data } = await worker.recognize(canvas);
+        return data;
+      };
+      let id = "";
+      const tryText = t => { const f = findItemNumbers(t); if (f.length) id = f[0]; return !!id; };
+
+      // 1) Whole photo, upright and upside down. 2) Zoom in on number-like text found there.
+      const SIZE = 2400;
+      const fullScale = Math.min(1, SIZE / Math.max(img.naturalWidth, img.naturalHeight));
+      for (const rot of [0, 180]) {
+        if (stale()) return "";
+        const data = await read(rotated(img, SIZE, rot), "11");
+        if (tryText(data.text)) break;
+        const cands = numberishWords(data.words);
+        if (!cands.length) continue;
+        const full = rotated(img, 4096, rot);
+        const ratio = (full.width / (rotated(img, SIZE, rot).width)); // full-res px per pass px
+        for (const w of cands) {
+          if (stale()) return "";
+          const crop = zoomCrop(full, w.bbox, 1 / ratio);
+          if (tryText((await read(crop, "11")).text) || tryText((await read(crop, "6")).text)) break;
+        }
+        if (id) break;
+      }
+
+      // 3) Fallback passes: other layouts, contrast, tilt, sideways.
       const passes = tapPoint ? [
-        { rot: 0,   psm: "11", size: 2400 },
         { rot: 0,   psm: "6",  size: 2400 },
+        { rot: 180, psm: "6",  size: 2400 },
         { rot: 10,  psm: "11", size: 2400 },
         { rot: -10, psm: "11", size: 2400 },
-        { rot: 0,   psm: "6",  size: 2400, enhance: true },
-        { rot: 20,  psm: "11", size: 2400 },
-        { rot: -20, psm: "11", size: 2400 },
+        { rot: 190, psm: "11", size: 2400 },
+        { rot: 170, psm: "11", size: 2400 },
       ] : [
-        { rot: 0,   psm: "11", size: 2400 },
         { rot: 0,   psm: "6",  size: 2400 },
         { rot: 0,   psm: "6",  size: 2400, enhance: true },
-        { rot: 0,   psm: "11", size: 1600 },
         { rot: 10,  psm: "11", size: 2400 },
         { rot: -10, psm: "11", size: 2400 },
         { rot: 90,  psm: "11", size: 2000 },
         { rot: 270, psm: "11", size: 2000 },
       ];
-      let id = "";
       for (const p of passes) {
-        if (job !== state.ocrJob) return;
-        await worker.setParameters({ tessedit_pageseg_mode: p.psm });
-        const { data } = await worker.recognize(prepForOcr(img, p.size, p.rot, p.enhance));
-        const found = findItemNumbers(data.text);
-        if (found.length) { id = found[0]; break; }
+        if (id || stale()) break;
+        tryText((await read(prepForOcr(img, p.size, p.rot, p.enhance), p.psm)).text);
       }
-      if (job !== state.ocrJob) return;
-      state.ocrId = id;
-      if (id) {
-        $("ocrStatus").className = "status ok";
-        $("ocrStatus").textContent = `✓ Found item number ${id}`;
-        if (document.querySelector("#screen-id.active") && !$("itemId").value) fillId(id);
-      } else {
-        $("ocrStatus").textContent = tapPoint
-          ? "Still couldn't read it. Try tapping right on the number, retake the photo closer, or type it on the next page."
-          : "Couldn't find the item number. 👆 Tap the ID tag in the photo to read it, or type it on the next page.";
-      }
-    } catch (err) {
-      if (job === state.ocrJob) $("ocrStatus").textContent = "You can type the item number on the next page.";
+      return stale() ? "" : id;
     }
   }
 
@@ -428,7 +494,7 @@
   $("location").oninput = () => { $("location").dataset.auto = ""; };
 
   function fillId(id) {
-    $("itemId").value = id;
+    $("itemId").value = id; $("itemId").dataset.auto = "1";
     $("idStatus").className = "status ok";
     $("idStatus").textContent = "Filled in from the photo. Please check it matches the tag.";
   }
@@ -511,7 +577,7 @@
     }
     show("screen-describe");
   };
-  $("itemId").oninput = () => { $("idStatus").textContent = ""; $("foundNote").style.display = "none"; state.original = null; };
+  $("itemId").oninput = () => { $("itemId").dataset.auto = ""; $("idStatus").textContent = ""; $("foundNote").style.display = "none"; state.original = null; };
   function idErr(msg) { $("idErr").textContent = msg; $("idErr").style.display = "block"; }
 
   // ---------- step 4: record + transcribe ----------
