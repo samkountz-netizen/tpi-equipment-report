@@ -1,6 +1,6 @@
 // Caches the app so it opens instantly and loads even with poor signal.
 // Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = "v2";
+const VERSION = "v3";
 const FILES = ["./", "./index.html", "./config.js", "./jspdf.umd.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
@@ -9,7 +9,7 @@ self.addEventListener("activate", e => {
 });
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
-  // Network first, cache as fallback, so config changes show up right away when online.
-  e.respondWith(fetch(e.request).then(r => { const copy = r.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); return r; })
+  // Network first (skipping the browser cache), cache as fallback, so updates show up right away when online.
+  e.respondWith(fetch(e.request.url, { cache: "no-cache" }).then(r => { const copy = r.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); return r; })
     .catch(() => caches.match(e.request)));
 });
