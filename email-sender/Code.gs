@@ -173,7 +173,7 @@ function setup() {
 
 function testSend() {
   MailApp.sendEmail(RECIPIENTS.join(","), "Test: broken equipment reporter is set up",
-    "If you got this, the email sender works. Remaining daily email quota: " + MailApp.getRemainingDailyQuota());
+    "If you got this, the email sender works.");
 }
 
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
