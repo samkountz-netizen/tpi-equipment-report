@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#1f3a5f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Report Broken">
-<title>Report Broken Equipment</title>
+<meta name="apple-mobile-web-app-title" content="Equipment Log">
+<title>TPI Equipment Log</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="icon-192.png">
@@ -58,42 +58,75 @@
     border-radius:50%; animation:spin .8s linear infinite; vertical-align:-3px; margin-right:8px; }
   @keyframes spin { to { transform:rotate(360deg); } }
 </style>
+<style>
+  select { width:100%; font:inherit; font-size:19px; padding:14px; border:1px solid #cfd4dc; border-radius:10px; background:#fff; -webkit-appearance:none; appearance:none;
+    background-image:linear-gradient(45deg,transparent 50%,#6b7280 50%),linear-gradient(135deg,#6b7280 50%,transparent 50%);
+    background-position:calc(100% - 22px) 50%,calc(100% - 16px) 50%; background-size:6px 6px; background-repeat:no-repeat; }
+  .status { font-size:14px; color:var(--muted); margin-top:8px; min-height:20px; }
+  .status.ok { color:var(--ok); }
+  .badge { display:inline-block; font-size:13px; font-weight:700; padding:3px 10px; border-radius:20px; background:#e8590c; color:#fff; margin-bottom:8px; }
+  .badge.repair { background:#2b8a3e; }
+  .found { font-size:14px; background:#ebfbee; color:#2b6a35; border-radius:8px; padding:8px 10px; margin-top:10px; display:none; }
+</style>
 </head>
 <body>
 <header>
-  <h1>Report Broken Equipment</h1>
-  <div class="steps"><span id="s1"></span><span id="s2"></span><span id="s3"></span><span id="s4"></span></div>
+  <h1>Equipment Log</h1>
+  <div class="steps"><span id="s1"></span><span id="s2"></span><span id="s3"></span><span id="s4"></span><span id="s5"></span></div>
 </header>
 
 <main>
-  <!-- STEP 1: PHOTO -->
-  <section class="screen active" id="screen-photo">
+  <!-- STEP 1: LOG TYPE -->
+  <section class="screen active" id="screen-type">
     <div class="card">
-      <h2>1. Take a photo</h2>
-      <p class="hint">Photograph the broken item. Make sure the <b>ID tag</b> is visible and readable.</p>
+      <h2>1. What are you logging?</h2>
+      <p class="hint">Choose the kind of log.</p>
+      <label for="logType">Log type</label>
+      <select id="logType">
+        <option value="broken">Broken Item Log</option>
+        <option value="repair">Repair Log</option>
+      </select>
+      <div class="row">
+        <button class="primary big" id="typeNext">Next</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 2: PHOTO -->
+  <section class="screen" id="screen-photo">
+    <div class="card">
+      <span class="badge mode-badge"></span>
+      <h2>2. Take a photo</h2>
+      <p class="hint" id="photoHint">Photograph the item. Make sure the <b>ID tag</b> is visible and readable.</p>
       <div class="photo-box" id="photoBox">No photo yet</div>
+      <div class="status" id="ocrStatus"></div>
       <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
       <div class="row">
         <button class="primary big" id="takePhoto">📷 Take photo</button>
       </div>
       <div class="row">
+        <button class="secondary" data-back="screen-type">Back</button>
         <button class="primary" id="photoNext" disabled>Next</button>
       </div>
     </div>
   </section>
 
-  <!-- STEP 2: ITEM ID -->
+  <!-- STEP 3: ITEM ID -->
   <section class="screen" id="screen-id">
     <div class="card">
-      <h2>2. Item ID</h2>
-      <p class="hint">Type the ID exactly as it appears on the tag.</p>
+      <span class="badge mode-badge"></span>
+      <h2>3. Item number</h2>
+      <p class="hint">Check the item number from the tag. Fix it if it's wrong.</p>
       <div class="photo-box" style="aspect-ratio:auto;max-height:220px" id="idPhoto"></div>
-      <label for="itemId">Item ID</label>
-      <input type="text" id="itemId" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. EQ-00421">
+      <label for="itemId">Item number</label>
+      <input type="text" id="itemId" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. 24-10">
+      <div class="status" id="idStatus"></div>
       <label for="reporter">Your name</label>
       <input type="text" id="reporter" autocomplete="name" placeholder="First and last name">
       <label for="location">Location <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
       <input type="text" id="location" placeholder="e.g. Warehouse B, bay 3">
+      <div class="found" id="foundNote"></div>
+      <div class="err" id="idErr"></div>
       <div class="row">
         <button class="secondary" data-back="screen-photo">Back</button>
         <button class="primary" id="idNext">Next</button>
@@ -101,11 +134,12 @@
     </div>
   </section>
 
-  <!-- STEP 3: DESCRIBE -->
+  <!-- STEP 4: DESCRIBE -->
   <section class="screen" id="screen-describe">
     <div class="card">
-      <h2>3. Describe the problem</h2>
-      <p class="hint">Tap the button and say what's wrong. Tap again when you're done.</p>
+      <span class="badge mode-badge"></span>
+      <h2 id="describeTitle">4. Describe the problem</h2>
+      <p class="hint" id="describeHint">Tap the button and say what's wrong. Tap again when you're done.</p>
       <button class="mic" id="micBtn">🎤 Tap to record</button>
       <div class="timer" id="timer">0:00</div>
       <div class="warn" id="speechWarn"></div>
@@ -119,16 +153,17 @@
     </div>
   </section>
 
-  <!-- STEP 4: REVIEW & SEND -->
+  <!-- STEP 5: REVIEW & SEND -->
   <section class="screen" id="screen-review">
     <div class="card review">
-      <h2>4. Review and send</h2>
+      <span class="badge mode-badge"></span>
+      <h2>5. Review and send</h2>
       <img id="reviewPhoto" alt="Item photo">
       <dl>
-        <dt>Item ID</dt><dd id="rvId"></dd>
-        <dt>Reported by</dt><dd id="rvBy"></dd>
+        <dt>Item number</dt><dd id="rvId"></dd>
+        <dt id="rvByLabel">Reported by</dt><dd id="rvBy"></dd>
         <dt>Location</dt><dd id="rvLoc"></dd>
-        <dt>Problem description</dt><dd id="rvText"></dd>
+        <dt id="rvTextLabel">Problem description</dt><dd id="rvText"></dd>
       </dl>
       <div class="err" id="sendErr"></div>
       <div class="row">
@@ -145,33 +180,54 @@
   <section class="screen" id="screen-done">
     <div class="card done">
       <div class="check">✓</div>
-      <h2>Report sent</h2>
-      <p class="hint" id="doneMsg">Thanks! The maintenance team has been emailed.</p>
-      <button class="primary big" id="newReport">Report another item</button>
+      <h2 id="doneTitle">Report sent</h2>
+      <p class="hint" id="doneMsg"></p>
+      <button class="primary big" id="newReport">Log another item</button>
     </div>
   </section>
 </main>
 
 <script src="config.js"></script>
 <script src="jspdf.umd.min.js"></script>
+<script src="pdf-lib.min.js"></script>
+<script src="ocr/tesseract.min.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const CFG = window.APP_CONFIG || {};
-  const state = { photoDataUrl:null, photoW:0, photoH:0, audioBlob:null, audioType:"" };
+  const state = { mode:"broken", photoDataUrl:null, photoW:0, photoH:0, audioBlob:null, audioType:"",
+                  ocrId:"", ocrJob:0, original:null };
+  const isRepair = () => state.mode === "repair";
 
   // ---------- navigation ----------
-  const order = ["screen-photo","screen-id","screen-describe","screen-review"];
+  const order = ["screen-type","screen-photo","screen-id","screen-describe","screen-review"];
   function show(id) {
     document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === id));
     const idx = order.indexOf(id);
-    ["s1","s2","s3","s4"].forEach((s,i) => $(s).classList.toggle("on", id === "screen-done" || i <= idx));
+    ["s1","s2","s3","s4","s5"].forEach((s,i) => $(s).classList.toggle("on", id === "screen-done" || i <= idx));
     window.scrollTo(0,0);
   }
   document.querySelectorAll("[data-back]").forEach(b => b.onclick = () => { stopRecording(); show(b.dataset.back); });
-  show("screen-photo");
 
-  // ---------- step 1: photo ----------
+  // ---------- step 1: log type ----------
+  function applyMode() {
+    const r = isRepair();
+    document.querySelector("header h1").textContent = r ? "Repair Log" : "Broken Item Log";
+    document.querySelectorAll(".mode-badge").forEach(b => { b.textContent = r ? "REPAIR" : "BROKEN ITEM"; b.classList.toggle("repair", r); });
+    $("photoHint").innerHTML = r
+      ? "Photograph the repaired item. Make sure the <b>ID tag</b> is visible and readable."
+      : "Photograph the broken item. Make sure the <b>ID tag</b> is visible and readable.";
+    $("describeTitle").textContent = r ? "4. Describe the repair" : "4. Describe the problem";
+    $("describeHint").textContent = r
+      ? "Tap the button and say what you repaired and how. Tap again when you're done."
+      : "Tap the button and say what's wrong. Tap again when you're done.";
+    $("rvByLabel").textContent = r ? "Repaired by" : "Reported by";
+    $("rvTextLabel").textContent = r ? "Repair description" : "Problem description";
+    $("sendBtn").textContent = r ? "Submit repair" : "Send report";
+  }
+  $("typeNext").onclick = () => { state.mode = $("logType").value; applyMode(); show("screen-photo"); };
+
+  // ---------- step 2: photo + automatic item number ----------
   $("takePhoto").onclick = () => $("photoInput").click();
   $("photoInput").onchange = async e => {
     const file = e.target.files[0];
@@ -182,16 +238,69 @@
       $("photoBox").innerHTML = `<img src="${dataUrl}" alt="Item photo">`;
       $("takePhoto").textContent = "📷 Retake photo";
       $("photoNext").disabled = false;
+      readItemNumber(file);
     } catch (err) {
       alert("Couldn't read that photo. Please try again.");
     }
     e.target.value = "";
   };
+
+  // Item numbers look like digits-dash-digits, e.g. 24-10.
+  function findItemNumber(text) {
+    const m = String(text).replace(/[–—]/g, "-").match(/(?<![\d-])(\d{1,6})\s?-\s?(\d{1,6})(?![\d-])/);
+    return m ? `${m[1]}-${m[2]}` : "";
+  }
+
+  let ocrWorker = null;
+  async function getOcrWorker() {
+    if (!ocrWorker) {
+      const base = new URL("ocr/", location.href).href;
+      ocrWorker = Tesseract.createWorker("eng", 1, {
+        workerPath: base + "worker.min.js", corePath: base, langPath: base, gzip: false,
+      });
+    }
+    return ocrWorker;
+  }
+
+  async function readItemNumber(file) {
+    const job = ++state.ocrJob;
+    state.ocrId = "";
+    $("ocrStatus").className = "status";
+    $("ocrStatus").textContent = "Looking for the item number…";
+    try {
+      if (!window.Tesseract) throw new Error("OCR not loaded");
+      const worker = await getOcrWorker();
+      // Full-resolution photo reads small tags better.
+      const big = await shrinkImage(file, 2400, 0.9);
+      const { data } = await worker.recognize(big.dataUrl);
+      if (job !== state.ocrJob) return;
+      const id = findItemNumber(data.text);
+      state.ocrId = id;
+      if (id) {
+        $("ocrStatus").className = "status ok";
+        $("ocrStatus").textContent = `Found item number ${id}`;
+        if (document.querySelector("#screen-id.active") && !$("itemId").value) fillId(id);
+      } else {
+        $("ocrStatus").textContent = "Couldn't read an item number. You can type it on the next page.";
+      }
+    } catch (err) {
+      if (job === state.ocrJob) $("ocrStatus").textContent = "You can type the item number on the next page.";
+    }
+  }
+  function fillId(id) {
+    $("itemId").value = id;
+    $("idStatus").className = "status ok";
+    $("idStatus").textContent = "Filled in from the photo. Please check it matches the tag.";
+  }
+
   $("photoNext").onclick = () => {
     $("idPhoto").innerHTML = `<img src="${state.photoDataUrl}" alt="">`;
     $("reporter").value = $("reporter").value || localStorage.getItem("reporterName") || "";
+    $("idStatus").textContent = "";
+    $("idErr").style.display = "none";
+    $("foundNote").style.display = "none";
+    if (state.ocrId) fillId(state.ocrId);
     show("screen-id");
-    setTimeout(() => $("itemId").focus(), 300);
   };
 
   function shrinkImage(file, maxSide, quality) {
@@ -199,7 +308,6 @@
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        // Modern browsers apply the photo's EXIF rotation to <img>, so naturalWidth/Height are upright.
         let w = img.naturalWidth, h = img.naturalHeight;
         const scale = Math.min(1, maxSide / Math.max(w, h));
         w = Math.round(w * scale); h = Math.round(h * scale);
@@ -214,23 +322,64 @@
     });
   }
 
-  // ---------- step 2: item id ----------
-  $("idNext").onclick = () => {
+  // ---------- talking to the Google script ----------
+  function scriptReady() { return CFG.SCRIPT_URL && !CFG.SCRIPT_URL.startsWith("PASTE_"); }
+  async function callScript(payload) {
+    let resp;
+    try {
+      // text/plain avoids a CORS preflight, which Apps Script doesn't answer.
+      resp = await fetch(CFG.SCRIPT_URL, {
+        method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" },
+        body: JSON.stringify(Object.assign({ key: CFG.APP_KEY }, payload)),
+      });
+    } catch (err) {
+      throw new Error("couldn't reach the email service. Check your connection");
+    }
+    const out = await resp.json().catch(() => ({}));
+    if (!resp.ok || !out.ok) throw new Error(out.error || `server answered ${resp.status}`);
+    return out;
+  }
+
+  // ---------- step 3: item number ----------
+  $("idNext").onclick = async () => {
     const id = $("itemId").value.trim();
     const name = $("reporter").value.trim();
-    if (!id) { $("itemId").focus(); return alert("Please enter the item ID from the tag."); }
+    if (!id) { $("itemId").focus(); return alert("Please enter the item number from the tag."); }
     if (!name) { $("reporter").focus(); return alert("Please enter your name."); }
     localStorage.setItem("reporterName", name);
+    $("idErr").style.display = "none";
+    if (isRepair()) {
+      // A repair needs the broken item's report, so find it before going on.
+      if (!scriptReady()) return idErr("This app isn't connected to the Google script yet, so repairs can't be logged.");
+      const btn = $("idNext");
+      btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Finding report…';
+      try {
+        const out = await callScript({ action:"lookup", itemId:id });
+        if (!out.found) {
+          return idErr(out.repaired
+            ? `Item ${id} is already logged as repaired. Check the item number.`
+            : `There's no open broken item report for ${id}. Check the item number, or log it as broken first.`);
+        }
+        state.original = out;
+        $("foundNote").textContent = `Found the broken item report: ${out.name}${out.reportedOn ? ` (reported ${out.reportedOn})` : ""}.`;
+        $("foundNote").style.display = "block";
+      } catch (err) {
+        return idErr(`Couldn't look up the broken item report (${err.message}). Try again.`);
+      } finally {
+        btn.disabled = false; btn.textContent = "Next";
+      }
+    }
     show("screen-describe");
   };
+  $("itemId").oninput = () => { $("idStatus").textContent = ""; $("foundNote").style.display = "none"; state.original = null; };
+  function idErr(msg) { $("idErr").textContent = msg; $("idErr").style.display = "block"; }
 
-  // ---------- step 3: record + transcribe ----------
+  // ---------- step 4: record + transcribe ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recorder = null, stream = null, chunks = [], recog = null, recording = false;
   let timerInt = null, startTime = 0, baseText = "", finalText = "";
 
   if (!SR) warn("Live transcription isn't supported in this browser. Your voice will still be recorded. Please type the description, or tap the microphone on your keyboard to dictate.");
-
   function warn(msg) { $("speechWarn").textContent = msg; $("speechWarn").style.display = "block"; }
 
   $("micBtn").onclick = () => recording ? stopRecording() : startRecording();
@@ -256,7 +405,6 @@
       recorder.start(1000);
     } catch (err) { recorder = null; }
 
-    // Live transcription runs alongside the recording.
     baseText = $("transcript").value.trim();
     finalText = "";
     if (SR) {
@@ -279,7 +427,6 @@
         else if (ev.error === "audio-capture")
           warn("This phone can't record and transcribe at the same time. Your voice is recorded; please type or dictate the description with your keyboard's microphone.");
       };
-      // Some phones stop listening after a pause; restart while still recording.
       recog.onend = () => { if (recording && recog) { try { recog.start(); } catch (e) {} } };
       try { recog.start(); } catch (e) {}
     }
@@ -291,7 +438,7 @@
     timerInt = setInterval(() => {
       const s = Math.floor((Date.now() - startTime) / 1000);
       $("timer").textContent = `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
-      if (s >= 300) stopRecording(); // 5 minute cap keeps the email small
+      if (s >= 300) stopRecording();
     }, 250);
   }
 
@@ -309,7 +456,7 @@
   $("describeNext").onclick = () => {
     stopRecording();
     const text = $("transcript").value.trim();
-    if (!text) { $("transcript").focus(); return alert("Please describe the problem (speak, type, or dictate)."); }
+    if (!text) { $("transcript").focus(); return alert(isRepair() ? "Please describe the repair (speak, type, or dictate)." : "Please describe the problem (speak, type, or dictate)."); }
     $("reviewPhoto").src = state.photoDataUrl;
     $("rvId").textContent = $("itemId").value.trim();
     $("rvBy").textContent = $("reporter").value.trim();
@@ -319,7 +466,7 @@
     show("screen-review");
   };
 
-  // ---------- step 4: PDF + send ----------
+  // ---------- step 5: PDF + send ----------
   function report() {
     const now = new Date();
     return {
@@ -332,20 +479,22 @@
     };
   }
 
-  function buildPdf(r) {
+  // One report page (broken or repair). Description flows onto extra pages if long.
+  function buildPdf(r, kind) {
+    const repair = kind === "repair";
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit:"pt", format:"letter" });
     const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 48;
-    let y = M;
+    let y;
 
-    doc.setFillColor(31,58,95); doc.rect(0,0,W,70,"F");
+    if (repair) doc.setFillColor(43,138,62); else doc.setFillColor(31,58,95);
+    doc.rect(0,0,W,70,"F");
     doc.setTextColor(255); doc.setFont("helvetica","bold"); doc.setFontSize(20);
-    doc.text("Broken Equipment Report", M, 44);
+    doc.text(repair ? "Repair Log" : "Broken Equipment Report", M, 44);
     doc.setFont("helvetica","normal"); doc.setFontSize(11);
     doc.text(CFG.COMPANY_NAME || "", W - M, 44, { align:"right" });
     y = 100;
 
-    doc.setTextColor(30);
     const field = (label, value) => {
       doc.setFont("helvetica","bold"); doc.setFontSize(10); doc.setTextColor(110);
       doc.text(label.toUpperCase(), M, y);
@@ -355,30 +504,27 @@
       y += Math.max(20, lines.length * 16 + 4);
     };
     doc.setFont("helvetica","bold"); doc.setFontSize(10); doc.setTextColor(110);
-    doc.text("ITEM ID", M, y);
-    doc.setFontSize(22); doc.setTextColor(232,89,12);
+    doc.text("ITEM NUMBER", M, y);
+    doc.setFontSize(22);
+    if (repair) doc.setTextColor(43,138,62); else doc.setTextColor(232,89,12);
     doc.text(r.itemId, M + 110, y + 4);
     y += 30;
-    field("Reported by", r.reporter);
-    field("Date / time", r.whenText);
+    field(repair ? "Repaired by" : "Reported by", r.reporter);
+    field(repair ? "Repaired on" : "Date / time", r.whenText);
     field("Location", r.location || "Not given");
     y += 6;
 
-    // Photo, scaled to fit the remaining space on page 1 (max ~half page)
     const maxW = W - 2*M, maxH = Math.min(H - y - M, 360);
     const s = Math.min(maxW / state.photoW, maxH / state.photoH);
     const iw = state.photoW * s, ih = state.photoH * s;
     doc.addImage(state.photoDataUrl, "JPEG", M + (maxW - iw)/2, y, iw, ih);
     y += ih + 24;
 
-    // Description (flows onto extra pages if long)
-    const heading = () => {
-      doc.setFont("helvetica","bold"); doc.setFontSize(13); doc.setTextColor(31,58,95);
-      doc.text("Problem description (transcript)", M, y); y += 18;
-      doc.setFont("helvetica","normal"); doc.setFontSize(12); doc.setTextColor(30);
-    };
     if (y > H - M - 60) { doc.addPage(); y = M; }
-    heading();
+    doc.setFont("helvetica","bold"); doc.setFontSize(13);
+    if (repair) doc.setTextColor(43,138,62); else doc.setTextColor(31,58,95);
+    doc.text(repair ? "Repair description (transcript)" : "Problem description (transcript)", M, y); y += 18;
+    doc.setFont("helvetica","normal"); doc.setFontSize(12); doc.setTextColor(30);
     for (const line of doc.splitTextToSize(r.description, W - 2*M)) {
       if (y > H - M) { doc.addPage(); y = M; }
       doc.text(line, M, y); y += 16;
@@ -389,6 +535,24 @@
   function fileName(r) {
     const d = r.when.toISOString().slice(0,10);
     return `Broken-${r.itemId.replace(/[^A-Za-z0-9_-]+/g,"_")}-${d}.pdf`;
+  }
+
+  function b64ToBytes(b64) { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function bytesToB64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+
+  // Broken report alone, or the original broken report with the repair pages added at the end.
+  async function finalPdfBytes(r) {
+    const page = new Uint8Array(buildPdf(r, state.mode).output("arraybuffer"));
+    if (!isRepair()) return page;
+    const { PDFDocument } = PDFLib;
+    const merged = await PDFDocument.load(b64ToBytes(state.original.pdfBase64));
+    const add = await PDFDocument.load(page);
+    (await merged.copyPages(add, add.getPageIndices())).forEach(p => merged.addPage(p));
+    return await merged.save();
+  }
+  function outName(r) {
+    if (!isRepair()) return fileName(r);
+    return state.original.name.replace(/\.pdf$/i, "") + `-REPAIRED-${r.when.toISOString().slice(0,10)}.pdf`;
   }
 
   function blobToBase64(blob) {
@@ -402,57 +566,48 @@
 
   $("savePdf").onclick = async () => {
     const r = report();
-    const doc = buildPdf(r);
-    const name = fileName(r);
-    const blob = doc.output("blob");
-    const file = new File([blob], name, { type:"application/pdf" });
+    let bytes, name;
+    try { bytes = await finalPdfBytes(r); name = outName(r); }
+    catch (e) { bytes = new Uint8Array(buildPdf(r, state.mode).output("arraybuffer")); name = fileName(r); }
+    const file = new File([bytes], name, { type:"application/pdf" });
     if (navigator.canShare && navigator.canShare({ files:[file] })) {
       try { await navigator.share({ files:[file], title:name }); return; } catch (e) { if (e.name === "AbortError") return; }
     }
-    doc.save(name);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file); a.download = name; a.click();
   };
 
   $("sendBtn").onclick = async () => {
     const btn = $("sendBtn");
     $("sendErr").style.display = "none";
-    if (!CFG.SCRIPT_URL || CFG.SCRIPT_URL.startsWith("PASTE_")) {
+    if (!scriptReady()) {
       return showErr("This app hasn't been connected to email yet. Ask your admin to set SCRIPT_URL in config.js. You can tap \"Save PDF to phone instead\" for now.");
     }
+    const label = btn.textContent;
     btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Sending…';
     try {
       const r = report();
-      const doc = buildPdf(r);
       const payload = {
-        key: CFG.APP_KEY,
-        itemId: r.itemId,
-        reporter: r.reporter,
-        location: r.location,
-        description: r.description,
-        when: r.whenText,
-        pdfName: fileName(r),
-        pdfBase64: doc.output("datauristring").split(",")[1],
+        action: state.mode,
+        itemId: r.itemId, reporter: r.reporter, location: r.location, description: r.description,
+        when: r.whenText, pdfName: outName(r),
+        pdfBase64: bytesToB64(await finalPdfBytes(r)),
       };
+      if (isRepair()) payload.originalFileId = state.original.fileId;
       if (state.audioBlob && state.audioBlob.size) {
         payload.audioBase64 = await blobToBase64(state.audioBlob);
         payload.audioType = state.audioType;
       }
-      // text/plain avoids a CORS preflight, which Apps Script doesn't answer.
-      const resp = await fetch(CFG.SCRIPT_URL, {
-        method:"POST",
-        headers:{ "Content-Type":"text/plain;charset=utf-8" },
-        body: JSON.stringify(payload),
-      });
-      const out = await resp.json().catch(() => ({}));
-      if (!resp.ok || !out.ok) throw new Error(out.error || `Server answered ${resp.status}`);
-      $("doneMsg").textContent = `Thanks! The report for ${r.itemId} was emailed to ${out.sentTo || "the maintenance team"}.`;
+      const out = await callScript(payload);
+      $("doneTitle").textContent = isRepair() ? "Repair logged" : "Report sent";
+      $("doneMsg").textContent = isRepair()
+        ? `Thanks! The repair for ${r.itemId} was added to its report, which is now in the Repairs folder. ${out.sentTo ? `It was emailed to ${out.sentTo}.` : ""}`
+        : `Thanks! The report for ${r.itemId} was emailed to ${out.sentTo || "the maintenance team"} and saved to the Broken Items folder.`;
       show("screen-done");
     } catch (err) {
-      const net = err instanceof TypeError; // fetch couldn't reach or wasn't allowed to read the email service
-      showErr(net
-        ? `The report didn't send: the app couldn't reach the email service. If you have signal, the email script may not be set to allow access by "Anyone". Tap "Save PDF to phone instead" for now.`
-        : `The report didn't send (${err.message}). Try again, or tap "Save PDF to phone instead".`);
+      showErr(`It didn't send: ${err.message}. Try again, or tap "Save PDF to phone instead".`);
     } finally {
-      btn.disabled = false; btn.textContent = "Send report";
+      btn.disabled = false; btn.textContent = label;
     }
   };
   function showErr(msg) { $("sendErr").textContent = msg; $("sendErr").style.display = "block"; }
@@ -460,6 +615,7 @@
   $("newReport").onclick = () => location.reload();
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
+  show("screen-type");
 })();
 </script>
 </body>

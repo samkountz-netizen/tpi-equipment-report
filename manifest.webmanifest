@@ -1,6 +1,6 @@
 {
-  "name": "Report Broken Equipment",
-  "short_name": "Report Broken",
+  "name": "TPI Equipment Log",
+  "short_name": "Equipment Log",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
