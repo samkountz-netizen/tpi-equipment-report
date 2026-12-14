@@ -447,7 +447,10 @@
       $("doneMsg").textContent = `Thanks! The report for ${r.itemId} was emailed to ${out.sentTo || "the maintenance team"}.`;
       show("screen-done");
     } catch (err) {
-      showErr(`The report didn't send (${err.message}). Check your signal and try again, or tap "Save PDF to phone instead".`);
+      const net = err instanceof TypeError; // fetch couldn't reach or wasn't allowed to read the email service
+      showErr(net
+        ? `The report didn't send: the app couldn't reach the email service. If you have signal, the email script may not be set to allow access by "Anyone". Tap "Save PDF to phone instead" for now.`
+        : `The report didn't send (${err.message}). Try again, or tap "Save PDF to phone instead".`);
     } finally {
       btn.disabled = false; btn.textContent = "Send report";
     }
